@@ -275,6 +275,47 @@ class TestParseTSV:
         with pytest.raises(ValueError, match="fewer than 2 columns"):
             parse_tsv(p)
 
+    @pytest.mark.parametrize(
+        "text, line", [("Q\tA\nbad\n", 2), ("front\tback\nQ\tA\n\nbad\n", 4)]
+    )
+    def test_reports_physical_line_number(self, text: str, line: int, tmp_path: Path) -> None:
+        p = self._write_tsv(text, tmp_path)
+        with pytest.raises(ValueError, match=f"TSV row {line} has fewer"):
+            parse_tsv(p)
+
+    def test_skips_blank_lines_and_keeps_literal_quotes(self, tmp_path: Path) -> None:
+        p = self._write_tsv('\nFront\tBack\n"Q1\tA1\n\nQ2\t"A2"\n', tmp_path)
+        cards = parse_tsv(p)
+        assert [(c.front, c.back) for c in cards] == [('"Q1', "A1"), ("Q2", '"A2"')]
+
+    def test_invalid_card_includes_line_number(self, tmp_path: Path) -> None:
+        p = self._write_tsv("Q\tA\n\nQ2\t\n", tmp_path)
+        with pytest.raises(ValueError, match="TSV row 3: BasicCard.back"):
+            parse_tsv(p)
+
+    def test_named_metadata_columns(self, tmp_path: Path) -> None:
+        p = self._write_tsv(
+            "front\tback\tid\ttags\nQ\tA\tq1\texam chapter::1\nQ2\tA2\t\t\n", tmp_path
+        )
+        first, second = parse_tsv(p)
+        assert first.note_id == "q1"
+        assert first.tags == ["exam", "chapter::1"]
+        assert second.note_id is None
+        assert second.tags == []
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Q\tA\textra\n",
+            "front\tback\tunknown\n",
+            "front\tback\tid\tid\n",
+            "front\tback\ttags\nQ\tA\ttag\textra\n",
+        ],
+    )
+    def test_rejects_unmapped_columns(self, text: str, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="TSV row"):
+            parse_tsv(self._write_tsv(text, tmp_path))
+
 
 # ---------------------------------------------------------------------------
 # JSON parser
