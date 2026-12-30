@@ -164,12 +164,22 @@ cards across files. Errors exit 1; warnings are for review.
 
 ### TSV — basic cards
 
-Tab-delimited UTF-8. Optional header row (`front\tback`) is auto-detected and skipped.
+Use tab-delimited UTF-8, one card per line. Blank lines are skipped and quotes
+are literal. Without a header, each row must contain exactly two fields.
 
 ```
 front	back
 What is spaced repetition?	A technique that spaces reviews over time.
 What is active recall?	Actively retrieving information from memory.
+```
+
+To include space-separated tags or a stable note ID, add `tags`, `id`, or both
+after `front` and `back` in the header. Leave optional fields blank when unused.
+Undeclared columns raise an error with the line number.
+
+```
+front	back	tags	id
+Capital of France?	Paris	geography europe	fr.capital
 ```
 
 ---

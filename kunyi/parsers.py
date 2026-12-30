@@ -180,10 +180,9 @@ def parse_json(path: Path) -> list[_Card]:
 def parse_tsv(path: Path) -> list[BasicCard]:
     """Parse a TSV file into a list of BasicCard objects.
 
-    The file must be tab-delimited UTF-8. An optional header row is detected
-    automatically: if the first row contains the literal values "front" and
-    "back" (case-insensitive) it is skipped. All other rows are treated as
-    card data.
+    The first non-blank row may be a case-insensitive header starting with
+    "front" and "back", followed by optional "tags" and "id" columns.
+    Quotes are literal and each card occupies one line.
 
     Expected layout::
 
@@ -203,27 +202,44 @@ def parse_tsv(path: Path) -> list[BasicCard]:
     Raises
     ------
     ValueError
-        If a row does not have at least two tab-separated columns.
+        If a row is invalid or contains undeclared columns.
     """
     cards: list[BasicCard] = []
+    extra_columns: list[str] | None = None
 
     with path.open(encoding="utf-8", newline="") as fh:
-        reader = csv.reader(fh, delimiter="\t")
-        rows = list(reader)
+        reader = csv.reader(fh, delimiter="\t", quoting=csv.QUOTE_NONE)
+        for i, row in enumerate(reader, start=1):
+            row = [field.strip() for field in row]
+            if not any(row):
+                continue
+            if len(row) < 2:
+                raise ValueError(f"TSV row {i} has fewer than 2 columns: {row!r}")
 
-    if not rows:
-        return cards
+            if extra_columns is None:
+                extra_columns = []
+                if [field.lower() for field in row[:2]] == ["front", "back"]:
+                    extra_columns = [field.lower() for field in row[2:]]
+                    names = set(extra_columns)
+                    if names - {"tags", "id"} or len(names) != len(extra_columns):
+                        raise ValueError(
+                            f"TSV row {i}: only 'tags' and 'id' may follow "
+                            "'front' and 'back', once each"
+                        )
+                    continue
 
-    # Detect and skip header row.
-    first = rows[0]
-    if len(first) >= 2 and first[0].strip().lower() == "front" and first[1].strip().lower() == "back":
-        rows = rows[1:]
-
-    for i, row in enumerate(rows, start=2):  # line numbers for error messages
-        if len(row) < 2:
-            raise ValueError(
-                f"TSV row {i} has fewer than 2 columns: {row!r}"
-            )
-        cards.append(BasicCard(front=row[0].strip(), back=row[1].strip()))
+            if len(row) > 2 + len(extra_columns):
+                raise ValueError(f"TSV row {i} has extra columns not declared in the header")
+            metadata = dict(zip(extra_columns, row[2:]))
+            try:
+                card = BasicCard(
+                    front=row[0],
+                    back=row[1],
+                    tags=metadata.get("tags", "").split(),
+                    note_id=metadata.get("id") or None,
+                )
+            except ValueError as exc:
+                raise ValueError(f"TSV row {i}: {exc}") from exc
+            cards.append(card)
 
     return cards
