@@ -139,7 +139,7 @@ def main() -> None:
     except FileNotFoundError:
         print(f"error: input file not found: {input_path}", file=sys.stderr)
         sys.exit(1)
-    except (KeyError, ValueError) as exc:
+    except (OSError, KeyError, ValueError) as exc:
         print(f"error: failed to parse {input_path}: {exc}", file=sys.stderr)
         sys.exit(1)
 

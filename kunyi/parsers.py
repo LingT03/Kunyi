@@ -113,6 +113,38 @@ def _parse_entry(entry: dict[str, Any]) -> _Card:
     raise ValueError(f"Unknown card type {card_type!r} (expected 'qa', 'mcq' or 'cloze')")
 
 
+def _validate_entry(entry: Any, location: str) -> None:
+    """Check JSON types before retaining values or iterating over them."""
+    if not isinstance(entry, dict):
+        raise ValueError(f"{location}: expected an object")
+    for key in ("tags", "choices", "grading"):
+        if key in entry:
+            items = entry[key]
+            if not isinstance(items, list) or not all(isinstance(s, str) for s in items):
+                raise ValueError(f"{location}.{key}: expected a list of strings")
+    for i, tag in enumerate(entry.get("tags", [])):
+        if any(c.isspace() for c in tag):
+            raise ValueError(f"{location}.tags[{i}]: tags cannot contain whitespace")
+    for key in ("question", "prompt", "answer", "correct_answer", "explanation",
+                "front", "back", "text", "extra", "source"):
+        if key in entry and not isinstance(entry[key], str):
+            raise ValueError(f"{location}.{key}: expected a string")
+    for key in ("id", "guid", "kind", "concept"):
+        if entry.get(key) is not None and not isinstance(entry[key], str):
+            raise ValueError(f"{location}.{key}: expected a string or null")
+    distractors = entry.get("distractors", [])
+    if not isinstance(distractors, list):
+        raise ValueError(f"{location}.distractors: expected a list")
+    for i, item in enumerate(distractors):
+        if isinstance(item, dict):
+            if not isinstance(item.get("text"), str):
+                raise ValueError(f"{location}.distractors[{i}].text: expected a string")
+            if "why_wrong" in item and not isinstance(item["why_wrong"], str):
+                raise ValueError(f"{location}.distractors[{i}].why_wrong: expected a string")
+        elif not isinstance(item, str):
+            raise ValueError(f"{location}.distractors[{i}]: expected a string or object")
+
+
 def parse_json(path: Path) -> list[_Card]:
     """Parse a JSON deck file into card objects.
 
@@ -163,17 +195,32 @@ def parse_json(path: Path) -> list[_Card]:
     KeyError
         If a required field is missing from a card entry.
     ValueError
-        If a card entry has an unrecognised "type" or fails validation.
+        If the deck structure or a card entry fails validation.
     """
     with path.open(encoding="utf-8") as fh:
-        data: dict[str, Any] = json.load(fh)
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object")
+    if "cards" not in data:
+        raise ValueError("cards: missing required list")
 
-    cards: list[_Card] = [_parse_entry(entry) for entry in data["cards"]]
-    for entry in data.get("retired", []):
-        card = _parse_entry(entry)
-        if RETIRED_TAG not in card.tags:
-            card.tags.append(RETIRED_TAG)
-        cards.append(card)
+    cards: list[_Card] = []
+    for section in ("cards", "retired"):
+        entries = data.get(section, [])
+        if not isinstance(entries, list):
+            raise ValueError(f"{section}: expected a list")
+        for i, entry in enumerate(entries):
+            location = f"{section}[{i}]"
+            _validate_entry(entry, location)
+            try:
+                card = _parse_entry(entry)
+            except KeyError as exc:
+                raise KeyError(f"{location}.{exc.args[0]}: missing required field") from exc
+            except ValueError as exc:
+                raise ValueError(f"{location}: {exc}") from exc
+            if section == "retired" and RETIRED_TAG not in card.tags:
+                card.tags.append(RETIRED_TAG)
+            cards.append(card)
     return cards
 
 

@@ -307,8 +307,56 @@ class TestParseJSON:
         data = {"cards": [{"question": "Q?"}]}  # missing required fields
         p = tmp_path / "bad.json"
         p.write_text(json.dumps(data), encoding="utf-8")
-        with pytest.raises(KeyError):
+        with pytest.raises(KeyError, match=r"cards\[0\]\.choices"):
             parse_json(p)
+
+    @pytest.mark.parametrize(("data", "location"), [
+        ([], "expected a JSON object"),
+        ({}, "cards: missing"),
+        ({"cards": {}}, "cards: expected a list"),
+        ({"cards": [None]}, "cards[0]: expected an object"),
+        ({"cards": [], "retired": {}}, "retired: expected a list"),
+        ({"cards": [], "retired": [42]}, "retired[0]: expected an object"),
+        ({"cards": [{"type": "qa", "grading": "abc"}]}, "cards[0].grading"),
+        ({"cards": [{"kind": []}]}, "cards[0].kind"),
+        ({"cards": [{"answer": "A", "distractors": "B"}]}, "cards[0].distractors"),
+        ({"cards": [{"answer": "A", "distractors": [{}]}]}, "cards[0].distractors[0].text"),
+    ])
+    def test_invalid_structure(self, tmp_path: Path, data, location: str) -> None:
+        p = tmp_path / "bad.json"
+        p.write_text(json.dumps(data), encoding="utf-8")
+        with pytest.raises(ValueError) as exc:
+            parse_json(p)
+        assert location in str(exc.value)
+
+    @pytest.mark.parametrize(("field", "value"), [
+        ("choices", "Paris"),
+        ("choices", ["Paris", 42]),
+        ("tags", "exam"),
+        ("tags", ["chapter 1"]),
+        ("tags", ["chapter\t1"]),
+        ("tags", [None]),
+        ("question", 42),
+    ])
+    def test_bad_field_identifies_card(self, tmp_path: Path, field: str, value) -> None:
+        card = {"question": "Capital of France?", "choices": ["Paris", "Rome"],
+                "correct_answer": "Paris", "explanation": "Paris."}
+        p = tmp_path / "bad.json"
+        p.write_text(json.dumps({"cards": [card, {**card, field: value}]}), encoding="utf-8")
+        with pytest.raises(ValueError) as exc:
+            parse_json(p)
+        assert f"cards[1].{field}" in str(exc.value)
+
+    def test_input_directory(self, tmp_path: Path, monkeypatch, capsys) -> None:
+        from kunyi.__main__ import main
+
+        monkeypatch.setattr("sys.argv", ["kunyi", "Deck", str(tmp_path), "--format", "json"])
+        with pytest.raises(SystemExit) as exc:
+            main()
+        assert exc.value.code == 1
+        result = capsys.readouterr()
+        assert result.out == ""
+        assert result.err.startswith(f"error: failed to parse {tmp_path}")
 
     def test_defaults_to_mcq_without_type(self, tmp_path: Path) -> None:
         data = {
